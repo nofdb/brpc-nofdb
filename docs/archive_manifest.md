@@ -42,6 +42,9 @@ This tree contains the features used by NoFDB's bRPC path:
 Legacy NoFDB builds this dependency with:
 
 ```bash
-cmake -DCMAKE_INSTALL_PREFIX=/usr/local -DWITH_RDMA=ON -DWITH_GLOG=ON ..
+cmake -DCMAKE_INSTALL_PREFIX=/usr/local -DWITH_RDMA=ON -DWITH_RTC=ON -DWITH_GLOG=ON ..
 make -j
 ```
+
+Use `-DWITH_RTC=OFF` for the bRPC+native-RocksDB baseline. See
+`docs/nofdb_modes.md` for the mode contract.

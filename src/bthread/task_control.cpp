@@ -51,6 +51,22 @@ extern BAIDU_THREAD_LOCAL TaskGroup* tls_task_group;
 void (*g_worker_startfn)() = NULL;
 void (*g_tagged_worker_startfn)(bthread_tag_t) = NULL;
 
+static int effective_task_group_ntags() {
+#if BRPC_WITH_RTC
+    return FLAGS_task_group_ntags;
+#else
+    return 1;
+#endif
+}
+
+static bthread_tag_t effective_bthread_tag(bthread_tag_t tag) {
+#if BRPC_WITH_RTC
+    return tag == BTHREAD_TAG_INVALID ? BTHREAD_TAG_DEFAULT : tag;
+#else
+    return BTHREAD_TAG_DEFAULT;
+#endif
+}
+
 // May be called in other modules to run startfn in non-worker pthreads.
 void run_worker_startfn() {
     if (g_worker_startfn) {
@@ -59,9 +75,13 @@ void run_worker_startfn() {
 }
 
 void run_tagged_worker_startfn(bthread_tag_t tag) {
+#if BRPC_WITH_RTC
     if (g_tagged_worker_startfn) {
         g_tagged_worker_startfn(tag);
     }
+#else
+    (void)tag;
+#endif
 }
 
 struct WorkerThreadArgs {
@@ -110,6 +130,7 @@ void* TaskControl::worker_thread(void* arg) {
 }
 
 TaskGroup* TaskControl::create_group(bthread_tag_t tag) {
+    tag = effective_bthread_tag(tag);
     TaskGroup* g = new (std::nothrow) TaskGroup(this);
     if (NULL == g) {
         LOG(FATAL) << "Fail to new TaskGroup";
@@ -159,8 +180,8 @@ static int64_t get_cumulated_signal_count_from_this(void *arg) {
 
 TaskControl::TaskControl()
     // NOTE: all fileds must be initialized before the vars.
-    : _tagged_ngroup(FLAGS_task_group_ntags)
-    , _tagged_groups(FLAGS_task_group_ntags)
+    : _tagged_ngroup(effective_task_group_ntags())
+    , _tagged_groups(effective_task_group_ntags())
     , _init(false)
     , _stop(false)
     , _concurrency(0)
@@ -177,7 +198,7 @@ TaskControl::TaskControl()
     , _signal_per_second(&_cumulated_signal_count)
     , _status(print_rq_sizes_in_the_tc, this)
     , _nbthreads("bthread_count")
-    , _pl(FLAGS_task_group_ntags)
+    , _pl(effective_task_group_ntags())
 {}
 
 int TaskControl::init(int concurrency) {
@@ -192,7 +213,8 @@ int TaskControl::init(int concurrency) {
     _concurrency = concurrency;
 
     // task group group by tags
-    for (int i = 0; i < FLAGS_task_group_ntags; ++i) {
+    const int ntags = effective_task_group_ntags();
+    for (int i = 0; i < ntags; ++i) {
         _tagged_ngroup[i].store(0, std::memory_order_relaxed);
         auto tag_str = std::to_string(i);
         _tagged_nworkers.push_back(new bvar::Adder<int64_t>("bthread_worker_count", tag_str));
@@ -211,7 +233,7 @@ int TaskControl::init(int concurrency) {
     
     _workers.resize(_concurrency);   
     for (int i = 0; i < _concurrency; ++i) {
-        auto arg = new WorkerThreadArgs(this, i % FLAGS_task_group_ntags);
+        auto arg = new WorkerThreadArgs(this, i % ntags);
         const int rc = pthread_create(&_workers[i], NULL, worker_thread, arg);
         if (rc) {
             delete arg;
@@ -227,7 +249,7 @@ int TaskControl::init(int concurrency) {
     // Wait for at least one group is added so that choose_one_group()
     // never returns NULL.
     // TODO: Handle the case that worker quits before add_group
-    for (int i = 0; i < FLAGS_task_group_ntags;) {
+    for (int i = 0; i < ntags;) {
         if (_tagged_ngroup[i].load(std::memory_order_acquire) == 0) {
             usleep(100);  // TODO: Elaborate
             continue;
@@ -241,6 +263,7 @@ int TaskControl::init(int concurrency) {
 }
 
 int TaskControl::add_workers(int num, bthread_tag_t tag) {
+    tag = effective_bthread_tag(tag);
     if (num <= 0) {
         return 0;
     }
@@ -271,7 +294,8 @@ int TaskControl::add_workers(int num, bthread_tag_t tag) {
 }
 
 TaskGroup* TaskControl::choose_one_group(bthread_tag_t tag) {
-    CHECK(tag >= BTHREAD_TAG_DEFAULT && tag < FLAGS_task_group_ntags);
+    tag = effective_bthread_tag(tag);
+    CHECK(tag >= BTHREAD_TAG_DEFAULT && tag < effective_task_group_ntags());
     auto& groups = tag_group(tag);
     const auto ngroup = tag_ngroup(tag).load(butil::memory_order_acquire);
     if (ngroup != 0) {
@@ -296,7 +320,8 @@ void TaskControl::stop_and_join() {
             _tagged_ngroup.begin(), _tagged_ngroup.end(),
             [](butil::atomic<size_t>& index) { index.store(0, butil::memory_order_relaxed); });
     }
-    for (int i = 0; i < FLAGS_task_group_ntags; ++i) {
+    const int ntags = effective_task_group_ntags();
+    for (int i = 0; i < ntags; ++i) {
         for (auto& pl : _pl[i]) {
             pl.stop();
         }
@@ -324,6 +349,7 @@ TaskControl::~TaskControl() {
 }
 
 int TaskControl::_add_group(TaskGroup* g, bthread_tag_t tag) {
+    tag = effective_bthread_tag(tag);
     if (__builtin_expect(NULL == g, 0)) {
         return -1;
     }
@@ -431,6 +457,7 @@ bool TaskControl::steal_task(bthread_t* tid, size_t* seed, size_t offset) {
 }
 
 void TaskControl::signal_task(int num_task, bthread_tag_t tag) {
+    tag = effective_bthread_tag(tag);
     if (num_task <= 0) {
         return;
     }
@@ -496,6 +523,7 @@ double TaskControl::get_cumulated_worker_time() {
 }
 
 double TaskControl::get_cumulated_worker_time_with_tag(bthread_tag_t tag) {
+    tag = effective_bthread_tag(tag);
     int64_t cputime_ns = 0;
     BAIDU_SCOPED_LOCK(_modify_group_mutex);
     const size_t ngroup = tag_ngroup(tag).load(butil::memory_order_relaxed);

@@ -847,6 +847,7 @@ int Server::StartInternal(const butil::EndPoint& endpoint,
     }
 
     auto original_bthread_tag = _options.bthread_tag;
+#if BRPC_WITH_RTC
     if (original_bthread_tag == BTHREAD_TAG_INVALID) {
         _options.bthread_tag = BTHREAD_TAG_DEFAULT;
     }
@@ -856,6 +857,15 @@ int Server::StartInternal(const butil::EndPoint& endpoint,
                    << BTHREAD_TAG_DEFAULT << ":" << FLAGS_task_group_ntags << ")";
         return -1;
     }
+#else
+    if (original_bthread_tag != BTHREAD_TAG_INVALID &&
+        original_bthread_tag != BTHREAD_TAG_DEFAULT) {
+        LOG(ERROR) << "ServerOptions::bthread_tag requires brpc to be built "
+                   << "with -DWITH_RTC=ON";
+        return -1;
+    }
+    _options.bthread_tag = BTHREAD_TAG_DEFAULT;
+#endif
 
     if (_options.http_master_service) {
         // Check requirements for http_master_service:
@@ -1047,7 +1057,11 @@ int Server::StartInternal(const butil::EndPoint& endpoint,
         if (original_bthread_tag == BTHREAD_TAG_INVALID) {
             bthread_setconcurrency(_options.num_threads);
         } else {
+#if BRPC_WITH_RTC
             bthread_setconcurrency_by_tag(_options.num_threads, _options.bthread_tag);
+#else
+            bthread_setconcurrency(_options.num_threads);
+#endif
         }
     }
 

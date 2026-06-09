@@ -84,6 +84,22 @@ extern void (*g_worker_startfn)();
 extern void (*g_tagged_worker_startfn)(bthread_tag_t);
 extern void* (*g_create_span_func)();
 
+static int effective_task_group_ntags() {
+#if BRPC_WITH_RTC
+    return FLAGS_task_group_ntags;
+#else
+    return 1;
+#endif
+}
+
+static bthread_tag_t effective_bthread_tag(bthread_tag_t tag) {
+#if BRPC_WITH_RTC
+    return tag == BTHREAD_TAG_INVALID ? BTHREAD_TAG_DEFAULT : tag;
+#else
+    return BTHREAD_TAG_DEFAULT;
+#endif
+}
+
 inline TaskControl* get_task_control() {
     return g_task_control;
 }
@@ -118,8 +134,9 @@ inline TaskControl* get_or_new_task_control() {
 static int add_workers_for_each_tag(int num) {
     int added = 0;
     auto c = get_task_control();
+    const int ntags = effective_task_group_ntags();
     for (auto i = 0; i < num; ++i) {
-        added += c->add_workers(1, i % FLAGS_task_group_ntags);
+        added += c->add_workers(1, i % ntags);
     }
     return added;
 }
@@ -146,6 +163,9 @@ static bool validate_bthread_min_concurrency(const char*, int32_t val) {
 }
 
 static bool validate_bthread_current_tag(const char*, int32_t val) {
+#if !BRPC_WITH_RTC
+    return val == BTHREAD_TAG_INVALID || val == BTHREAD_TAG_DEFAULT;
+#else
     if (val == BTHREAD_TAG_INVALID) {
         return true;
     } else if (val < BTHREAD_TAG_DEFAULT || val >= FLAGS_task_group_ntags) {
@@ -159,6 +179,7 @@ static bool validate_bthread_current_tag(const char*, int32_t val) {
     }
     FLAGS_bthread_concurrency_by_tag = c->concurrency(val);
     return true;
+#endif
 }
 
 static bool validate_bthread_concurrency_by_tag(const char*, int32_t val) {
@@ -177,9 +198,13 @@ start_from_non_worker(bthread_t* __restrict tid,
         return ENOMEM;
     }
     auto tag = BTHREAD_TAG_DEFAULT;
+#if BRPC_WITH_RTC
     if (attr != NULL && attr->tag != BTHREAD_TAG_INVALID) {
         tag = attr->tag;
     }
+#else
+    (void)attr;
+#endif
     if (attr != NULL && (attr->flags & BTHREAD_NOSIGNAL)) {
         // Remember the TaskGroup to insert NOSIGNAL tasks for 2 reasons:
         // 1. NOSIGNAL is often for creating many bthreads in batch,
@@ -200,8 +225,13 @@ start_from_non_worker(bthread_t* __restrict tid,
 // tag equal to thread local
 // tag equal to BTHREAD_TAG_INVALID
 BUTIL_FORCE_INLINE bool can_run_thread_local(const bthread_attr_t* __restrict attr) {
+#if BRPC_WITH_RTC
     return attr == nullptr || attr->tag == bthread::tls_task_group->tag() ||
            attr->tag == BTHREAD_TAG_INVALID;
+#else
+    (void)attr;
+    return true;
+#endif
 }
 
 struct TidTraits {
@@ -271,7 +301,8 @@ void bthread_flush() {
 }
 
 int bthread_interrupt(bthread_t tid, bthread_tag_t tag) {
-    return bthread::TaskGroup::interrupt(tid, bthread::get_task_control(), tag);
+    return bthread::TaskGroup::interrupt(
+        tid, bthread::get_task_control(), bthread::effective_bthread_tag(tag));
 }
 
 int bthread_stop(bthread_t tid) {
@@ -377,6 +408,15 @@ int bthread_setconcurrency(int num) {
 }
 
 int bthread_getconcurrency_by_tag(bthread_tag_t tag) {
+#if !BRPC_WITH_RTC
+    if (tag != BTHREAD_TAG_DEFAULT) {
+        return EPERM;
+    }
+#else
+    if (tag < BTHREAD_TAG_DEFAULT || tag >= FLAGS_task_group_ntags) {
+        return EPERM;
+    }
+#endif
     BAIDU_SCOPED_LOCK(bthread::g_task_control_mutex);
     auto c = bthread::get_task_control();
     if (c == NULL) {
@@ -386,6 +426,15 @@ int bthread_getconcurrency_by_tag(bthread_tag_t tag) {
 }
 
 int bthread_setconcurrency_by_tag(int num, bthread_tag_t tag) {
+#if !BRPC_WITH_RTC
+    if (tag == BTHREAD_TAG_INVALID) {
+        return 0;
+    }
+    if (tag != BTHREAD_TAG_DEFAULT) {
+        return EINVAL;
+    }
+    return bthread_setconcurrency(num);
+#else
     if (tag == BTHREAD_TAG_INVALID) {
         return 0;
     } else if (tag < BTHREAD_TAG_DEFAULT || tag >= FLAGS_task_group_ntags) {
@@ -411,6 +460,7 @@ int bthread_setconcurrency_by_tag(int num, bthread_tag_t tag) {
         return (add == added ? 0 : EPERM);
     }
     return (num == tag_ngroup ? 0 : EPERM);
+#endif
 }
 
 int bthread_about_to_quit() {
@@ -485,11 +535,17 @@ int bthread_set_worker_startfn(void (*start_fn)()) {
 }
 
 int bthread_set_tagged_worker_startfn(void (*start_fn)(bthread_tag_t)) {
+#if !BRPC_WITH_RTC
+    (void)start_fn;
+    LOG(WARNING) << "bthread tagged worker start function requires BRPC_WITH_RTC";
+    return ENOSYS;
+#else
     if (start_fn == NULL) {
         return EINVAL;
     }
     bthread::g_tagged_worker_startfn = start_fn;
     return 0;
+#endif
 }
 
 int bthread_set_create_span_func(void* (*func)()) {
@@ -551,8 +607,12 @@ int bthread_list_join(bthread_list_t* list) {
 }
 
 bthread_tag_t bthread_self_tag(void) {
+#if BRPC_WITH_RTC
     return bthread::tls_task_group != nullptr ? bthread::tls_task_group->tag()
                                               : BTHREAD_TAG_DEFAULT;
+#else
+    return BTHREAD_TAG_DEFAULT;
+#endif
 }
 
 }  // extern "C"

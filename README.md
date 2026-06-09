@@ -6,6 +6,16 @@ This repository is managed as the `deps/brpc-nofdb` submodule of NoFDB. The
 initial import uses the `brpc_rtc` source tree selected by the legacy NoFDB
 setup scripts. See `docs/archive_manifest.md` for migration notes.
 
+NoFDB keeps both scheduler modes in this repository:
+
+- default mode: `-DWITH_RTC=OFF` or no `--with-rtc`, for the bRPC+native-RocksDB
+  baseline;
+- RTC mode: `-DWITH_RTC=ON` or `--with-rtc`, for the NoFDB bRPC server path
+  that uses bthread tags.
+
+See `docs/nofdb_modes.md` for the current mode contract and the audit of
+NoFDB-relevant bRPC changes.
+
 [中文版](README_cn.md)
 
 [![Linux Build Status](https://github.com/apache/brpc/actions/workflows/ci-linux.yml/badge.svg)](https://github.com/apache/brpc/actions/workflows/ci-linux.yml)

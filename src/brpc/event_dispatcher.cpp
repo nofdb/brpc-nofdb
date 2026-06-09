@@ -39,8 +39,26 @@ DEFINE_bool(usercode_in_coroutine, false,
 static EventDispatcher* g_edisp = NULL;
 static pthread_once_t g_edisp_once = PTHREAD_ONCE_INIT;
 
+static int effective_task_group_ntags() {
+#if BRPC_WITH_RTC
+    return FLAGS_task_group_ntags;
+#else
+    return 1;
+#endif
+}
+
+static bthread_tag_t effective_bthread_tag(bthread_tag_t tag) {
+#if BRPC_WITH_RTC
+    if (tag >= BTHREAD_TAG_DEFAULT && tag < FLAGS_task_group_ntags) {
+        return tag;
+    }
+#endif
+    return BTHREAD_TAG_DEFAULT;
+}
+
 static void StopAndJoinGlobalDispatchers() {
-    for (int i = 0; i < FLAGS_task_group_ntags; ++i) {
+    const int ntags = effective_task_group_ntags();
+    for (int i = 0; i < ntags; ++i) {
         for (int j = 0; j < FLAGS_event_dispatcher_num; ++j) {
             g_edisp[i * FLAGS_event_dispatcher_num + j].Stop();
             g_edisp[i * FLAGS_event_dispatcher_num + j].Join();
@@ -48,12 +66,17 @@ static void StopAndJoinGlobalDispatchers() {
     }
 }
 void InitializeGlobalDispatchers() {
-    g_edisp = new EventDispatcher[FLAGS_task_group_ntags * FLAGS_event_dispatcher_num];
-    for (int i = 0; i < FLAGS_task_group_ntags; ++i) {
+    const int ntags = effective_task_group_ntags();
+    g_edisp = new EventDispatcher[ntags * FLAGS_event_dispatcher_num];
+    for (int i = 0; i < ntags; ++i) {
         for (int j = 0; j < FLAGS_event_dispatcher_num; ++j) {
             bthread_attr_t attr =
                 FLAGS_usercode_in_pthread ? BTHREAD_ATTR_PTHREAD : BTHREAD_ATTR_NORMAL;
+#if BRPC_WITH_RTC
             attr.tag = (BTHREAD_TAG_DEFAULT + i) % FLAGS_task_group_ntags;
+#else
+            attr.tag = BTHREAD_TAG_DEFAULT;
+#endif
             CHECK_EQ(0, g_edisp[i * FLAGS_event_dispatcher_num + j].Start(&attr));
         }
     }
@@ -64,7 +87,9 @@ void InitializeGlobalDispatchers() {
 
 EventDispatcher& GetGlobalEventDispatcher(int fd, bthread_tag_t tag) {
     pthread_once(&g_edisp_once, InitializeGlobalDispatchers);
-    if (FLAGS_task_group_ntags == 1 && FLAGS_event_dispatcher_num == 1) {
+    const int ntags = effective_task_group_ntags();
+    tag = effective_bthread_tag(tag);
+    if (ntags == 1 && FLAGS_event_dispatcher_num == 1) {
         return g_edisp[0];
     }
     int index = butil::fmix32(fd) % FLAGS_event_dispatcher_num;

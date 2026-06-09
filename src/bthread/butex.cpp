@@ -179,6 +179,22 @@ int wait_pthread(ButexPthreadWaiter& pw, const timespec* abstime) {
 
 extern BAIDU_THREAD_LOCAL TaskGroup* tls_task_group;
 
+inline int effective_task_group_ntags() {
+#if BRPC_WITH_RTC
+    return FLAGS_task_group_ntags;
+#else
+    return 1;
+#endif
+}
+
+inline bthread_tag_t effective_bthread_tag(bthread_tag_t tag) {
+#if BRPC_WITH_RTC
+    return tag == BTHREAD_TAG_INVALID ? BTHREAD_TAG_DEFAULT : tag;
+#else
+    return BTHREAD_TAG_DEFAULT;
+#endif
+}
+
 // Returns 0 when no need to unschedule or successfully unscheduled,
 // -1 otherwise.
 inline int unsleep_if_necessary(ButexBthreadWaiter* w,
@@ -270,7 +286,12 @@ void butex_destroy(void* butex) {
 
 // if TaskGroup tls_task_group is belong to tag
 inline bool is_same_tag(bthread_tag_t tag) {
+#if BRPC_WITH_RTC
     return tls_task_group && tls_task_group->tag() == tag;
+#else
+    (void)tag;
+    return tls_task_group != NULL;
+#endif
 }
 
 //  nosignal is true & tag is same can return true
@@ -280,6 +301,7 @@ inline bool check_nosignal(bool nosignal, bthread_tag_t tag) {
 
 // if tag is same return tls_task_group else choose one group with tag
 inline TaskGroup* get_task_group(TaskControl* c, bthread_tag_t tag) {
+    tag = effective_bthread_tag(tag);
     return is_same_tag(tag) ? tls_task_group : c->choose_one_group(tag);
 }
 
@@ -349,7 +371,7 @@ int butex_wake_n(void* arg, size_t n, bool nosignal) {
         return nwakeup;
     }
     butil::FlatMap<bthread_tag_t, TaskGroup*> nwakeups;
-    nwakeups.init(FLAGS_task_group_ntags);
+    nwakeups.init(effective_task_group_ntags());
     // We will exchange with first waiter in the end.
     ButexBthreadWaiter* next = static_cast<ButexBthreadWaiter*>(
         bthread_waiters.head()->value());
@@ -429,7 +451,7 @@ int butex_wake_except(void* arg, bthread_t excluded_bthread) {
         return nwakeup;
     }
     butil::FlatMap<bthread_tag_t, TaskGroup*> nwakeups;
-    nwakeups.init(FLAGS_task_group_ntags);
+    nwakeups.init(effective_task_group_ntags());
     do {
         // pop reversely
         ButexBthreadWaiter* w = static_cast<ButexBthreadWaiter*>(bthread_waiters.tail()->value());
@@ -677,7 +699,7 @@ int butex_wait(void* arg, int expected_value, const timespec* abstime, bool prep
     bbw.initial_butex = b;
     bbw.control = g->control();
     bbw.abstime = abstime;
-    bbw.tag = g->tag();
+    bbw.tag = effective_bthread_tag(g->tag());
 
     if (abstime != NULL) {
         // Schedule timer before queueing. If the timer is triggered before

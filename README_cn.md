@@ -1,5 +1,14 @@
 [English version](README.md)
 
+本仓库是 NoFDB 的 bRPC 依赖，作为 NoFDB 的 `deps/brpc-nofdb` submodule 管理。初始导入来自 legacy NoFDB 使用的 `brpc_rtc` 源码树。
+
+NoFDB 在同一个仓库中维护两种调度模式：
+
+- 默认模式：`-DWITH_RTC=OFF` 或不传 `--with-rtc`，用于 bRPC+原生 RocksDB baseline；
+- RTC 模式：`-DWITH_RTC=ON` 或 `--with-rtc`，用于依赖 bthread tag 的 NoFDB bRPC server 路径。
+
+具体差异与当前约定见 `docs/nofdb_modes.md`。
+
 [![Build Status](https://api.travis-ci.com/apache/brpc.svg?branch=master)](https://travis-ci.com/github/apache/brpc)
 
 ![brpc logo (light)](docs/images/logo.png#gh-light-mode-only)

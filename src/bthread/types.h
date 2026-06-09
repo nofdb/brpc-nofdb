@@ -28,6 +28,10 @@
 #include "butil/logging.h"                      // CHECK
 #endif
 
+#ifndef BRPC_WITH_RTC
+#define BRPC_WITH_RTC 0
+#endif
+
 typedef uint64_t bthread_t;
 
 // tid returned by bthread_start_* never equals this value.

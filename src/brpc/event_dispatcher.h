@@ -262,10 +262,19 @@ public:
     }
 
     void set_bthread_tag(bthread_tag_t bthread_tag) {
+#if BRPC_WITH_RTC
         _bthread_tag = bthread_tag;
+#else
+        (void)bthread_tag;
+        _bthread_tag = BTHREAD_TAG_DEFAULT;
+#endif
     }
     bthread_tag_t bthread_tag() const {
+#if BRPC_WITH_RTC
         return _bthread_tag;
+#else
+        return BTHREAD_TAG_DEFAULT;
+#endif
     }
 
 private:

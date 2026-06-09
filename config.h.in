@@ -21,4 +21,9 @@
 #endif
 #cmakedefine BRPC_WITH_GLOG @WITH_GLOG_VAL@
 
+#ifdef BRPC_WITH_RTC
+#undef BRPC_WITH_RTC
+#endif
+#cmakedefine BRPC_WITH_RTC @WITH_RTC_VAL@
+
 #endif  // BUTIL_CONFIG_H
