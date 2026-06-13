@@ -90,6 +90,7 @@ endif()
 set(WITH_RTC_VAL "0")
 if(WITH_RTC)
     set(WITH_RTC_VAL "1")
+    set(BRPC_WITH_RTC 1)
 endif()
 
 set(WITH_DEBUG_BTHREAD_SCHE_SAFETY_VAL "0")
